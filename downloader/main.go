@@ -137,7 +137,6 @@ func downloadAndUpload(index int, entry videoEntry, mode string) error {
 	if err := upload.Run(); err != nil {
 		return fmt.Errorf("upload failed for %s: %w", downloadedPath, err)
 	}
-	_ = os.Remove(downloadedPath)
 	fmt.Printf("[%05d] Upload complete: %s\n", index, entry.Title)
 	return nil
 }
