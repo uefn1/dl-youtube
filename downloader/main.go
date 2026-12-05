@@ -53,7 +53,7 @@ func runJSON(url string) ([]videoEntry, error) {
 				entries = append(entries, entry)
 			}
 		}
-		// Match yt-dlp --playlist-reverse: process the oldest/list-first entries first.
+		// Preserve the existing --playlist-reverse ordering.
 		for left, right := 0, len(entries)-1; left < right; left, right = left+1, right-1 {
 			entries[left], entries[right] = entries[right], entries[left]
 		}
