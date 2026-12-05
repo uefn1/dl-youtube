@@ -106,7 +106,7 @@ jobs:
               --proxy "socks5://127.0.0.1:40000" \
               --sleep-interval 5 \
               --yes-playlist \
-              --playlist-sort "upload_date" \
+              --playlist-sort "+upload_date" \
               --output-na-placeholder "001" \
               --format "$FORMAT" \
               "${EXTRA_ARGS[@]}" \
