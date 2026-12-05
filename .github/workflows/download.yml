@@ -4,12 +4,21 @@ on:
   workflow_dispatch:
     inputs:
       video_url:
-        description: 'YouTube video URL'
+        description: 'YouTube video or playlist URL'
         required: true
         type: string
+      download_mode:
+        description: 'Download format'
+        required: true
+        type: choice
+        default: video_audio
+        options:
+          - video_audio
+          - video_only
+          - audio_only
 
 permissions:
-  contents: write   # Release作成・アセットアップロードに必須
+  contents: write
 
 jobs:
   download:
@@ -25,13 +34,11 @@ jobs:
         with:
           python-version: '3.12'
 
-      # ① JavaScriptランタイム (Deno) — n challenge / EJS 解決に必須
       - name: Setup Deno
         uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
 
-      # ② ffmpeg（マージ・リマックス・MKV分割に必須。ランナーには未インストール）
       - name: Install ffmpeg
         run: |
           sudo apt-get update
@@ -44,14 +51,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install --upgrade yt-dlp curl-cffi yt-dlp-ejs
 
-      # ③ PO Tokenプロバイダー（Docker）
       - name: Start PO Token Provider (bgutil)
         run: |
           docker run -d --name bgutil-provider --init \
             -p 127.0.0.1:4416:4416 \
             brainicism/bgutil-ytdlp-pot-provider
 
-      # ④ Cloudflare WARPをSOCKS5プロキシとして起動
       - name: Setup Cloudflare WARP proxy
         run: |
           curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg \
@@ -65,33 +70,56 @@ jobs:
           warp-cli --accept-tos connect
           sleep 5
 
-      # ⑤ ダウンロード（bestquality・サイズ制限なし・リトライ付き）
-      - name: Download video (best quality, remux to mp4)
+      - name: Download video or playlist
         uses: nick-fields/retry@v3
         with:
           timeout_minutes: 45
           max_attempts: 3
           retry_wait_seconds: 30
           command: |
+            MODE="${{ inputs.download_mode }}"
+            FORMAT="bestvideo+bestaudio/best"
+            EXTRA_ARGS=()
+
+            case "$MODE" in
+              video_audio)
+                FORMAT="bestvideo+bestaudio/best"
+                EXTRA_ARGS+=(--merge-output-format mp4 --remux-video mp4)
+                ;;
+              video_only)
+                FORMAT="bestvideo"
+                ;;
+              audio_only)
+                FORMAT="bestaudio"
+                EXTRA_ARGS+=(--extract-audio --audio-format best)
+                ;;
+              *)
+                echo "Unsupported download mode: $MODE"
+                exit 1
+                ;;
+            esac
+
             yt-dlp \
               --impersonate chrome \
               --extractor-args "youtube:player_client=default,-tv,-web_embedded" \
               --remote-components ejs:github \
               --proxy "socks5://127.0.0.1:40000" \
               --sleep-interval 5 \
-              -f "bestvideo+bestaudio/best" \
-              --merge-output-format mp4 \
-              --remux-video mp4 \
-              -o "%(title)s.%(ext)s" \
-              "${{ github.event.inputs.video_url }}"
+              --yes-playlist \
+              --playlist-sort "upload_date" \
+              --output-na-placeholder "001" \
+              --format "$FORMAT" \
+              "${EXTRA_ARGS[@]}" \
+              -o "%(playlist_autonumber)03d - %(title)s.%(ext)s" \
+              "${{ inputs.video_url }}"
 
-      # ⑥ 1.9GiB以上の動画を時間ベースでMKV分割（再エンコードなし）
-      - name: Split oversized videos into MKV segments (time-based)
+      - name: Split oversized video files into MKV segments
         id: split
+        if: inputs.download_mode != 'audio_only'
         run: |
           shopt -s nullglob
-          LIMIT=$((1900 * 1024 * 1024))      # 約1.9GiB（分割要否のしきい値）
-          TARGET=$((1700 * 1024 * 1024))     # 1セグメントの目標サイズ（1.7GiB、安全マージン）
+          LIMIT=$((1900 * 1024 * 1024))
+          TARGET=$((1700 * 1024 * 1024))
           SPLIT_ANY=false
 
           for INPUT in *.mp4 *.webm *.mkv; do
@@ -104,16 +132,14 @@ jobs:
               continue
             fi
 
-            # 動画の長さ（秒）を取得
             DURATION=$(ffprobe -v error \
               -show_entries format=duration \
               -of default=noprint_wrappers=1:nokey=1 "$INPUT")
 
-            # 目標サイズに収まるセグメント秒数を計算（最低10秒）
             SEG_TIME=$(awk -v d="$DURATION" -v s="$SIZE" -v t="$TARGET" \
               'BEGIN { st = d * (t / s); if (st < 10) st = 10; printf "%.2f", st }')
 
-            echo "Splitting $INPUT (duration=${DURATION}s) into MKV segments of ~${SEG_TIME}s each..."
+            echo "Splitting $INPUT into MKV segments of ~${SEG_TIME}s..."
 
             ffmpeg -hide_banner -loglevel info \
               -i "$INPUT" \
@@ -128,23 +154,29 @@ jobs:
             SPLIT_ANY=true
           done
 
-          echo "SPLIT=$SPLIT_ANY" >> $GITHUB_OUTPUT
+          echo "SPLIT=$SPLIT_ANY" >> "$GITHUB_OUTPUT"
           ls -lh
 
-      # ⑦ GitHub Releaseへアップロード
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: download-${{ github.run_id }}
           name: "YouTube Download ${{ github.run_id }}"
           body: |
-            Source: ${{ github.event.inputs.video_url }}
+            Source: ${{ inputs.video_url }}
+            Download mode: ${{ inputs.download_mode }}
+            Playlist order: oldest upload date first
             Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
             Split into MKV segments: ${{ steps.split.outputs.SPLIT }}
           files: |
             *.mkv
             *.mp4
             *.webm
+            *.m4a
+            *.mp3
+            *.opus
+            *.flac
+            *.wav
           fail_on_unmatched_files: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
