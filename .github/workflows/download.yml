@@ -108,6 +108,7 @@ jobs:
               --impersonate chrome \
               --extractor-args "youtube:player_client=default,-tv,-web_embedded" \
               --remote-components ejs:github \
+              --exec "after_move:bash .github/scripts/upload_download.sh %(filepath)q" \\
               --proxy "socks5://127.0.0.1:40000" \
               --yes-playlist \
               --ignore-errors \
