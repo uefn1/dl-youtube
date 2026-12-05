@@ -108,7 +108,7 @@ jobs:
               --proxy "socks5://127.0.0.1:40000" \
               --sleep-interval 5 \
               --yes-playlist \
-              --playlist-sort "+upload_date" \
+              --playlist-reverse \
               --format "$FORMAT" \
               "${EXTRA_ARGS[@]}" \
               -o "%(playlist_autonumber&{} - |)s%(title)s.%(ext)s" \
