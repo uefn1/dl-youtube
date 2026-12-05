@@ -84,7 +84,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: download-${{ github.run_id }}
-          DOWNLOAD_WORKERS: '10'
+          DOWNLOAD_WORKERS: '100'
         run: |
           go run ./downloader/main.go "${{ inputs.video_url }}" "${{ inputs.download_mode }}"
 
