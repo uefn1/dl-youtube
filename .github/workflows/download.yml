@@ -107,10 +107,9 @@ jobs:
               --sleep-interval 5 \
               --yes-playlist \
               --playlist-sort "+upload_date" \
-              --output-na-placeholder "001" \
               --format "$FORMAT" \
               "${EXTRA_ARGS[@]}" \
-              -o "%(playlist_autonumber)03d - %(title)s.%(ext)s" \
+              -o "%(playlist_autonumber&{} - |)s%(title)s.%(ext)s" \
               "${{ inputs.video_url }}"
 
       - name: Split oversized video files into MKV segments
