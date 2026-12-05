@@ -95,7 +95,7 @@ jobs:
             esac
 
             yt-dlp \
-              "${COOKIE_ARGS[@]}" \\
+              "${COOKIE_ARGS[@]}"  \
               --impersonate chrome \
               --extractor-args "youtube:player_client=default,-tv,-web_embedded" \
               --remote-components ejs:github \
