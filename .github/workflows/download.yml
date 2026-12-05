@@ -28,6 +28,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -156,6 +158,19 @@ jobs:
           echo "SPLIT=$SPLIT_ANY" >> "$GITHUB_OUTPUT"
           ls -lh
 
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          shopt -s nullglob
+          FILES=( *.mkv *.mp4 *.webm *.m4a *.mp3 *.opus *.flac *.wav )
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "No downloaded files found."
+            exit 1
+          fi
+          sha256sum -- "${FILES[@]}" > SHA256SUMS.txt
+          echo "Generated SHA-256 checksums:"
+          cat SHA256SUMS.txt
+
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -176,6 +191,7 @@ jobs:
             *.opus
             *.flac
             *.wav
+            SHA256SUMS.txt
           fail_on_unmatched_files: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
