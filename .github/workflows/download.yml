@@ -1,0 +1,150 @@
+name: Download YouTube & Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      video_url:
+        description: 'YouTube video URL'
+        required: true
+        type: string
+
+permissions:
+  contents: write   # Release作成・アセットアップロードに必須
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # ① JavaScriptランタイム (Deno) — n challenge / EJS 解決に必須
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      # ② ffmpeg（マージ・リマックス・MKV分割に必須。ランナーには未インストール）
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          ffmpeg -version
+          ffprobe -version
+
+      - name: Install yt-dlp + EJS solver
+        run: |
+          python -m pip install --upgrade pip
+          pip install --upgrade yt-dlp curl-cffi yt-dlp-ejs
+
+      # ③ PO Tokenプロバイダー（Docker）
+      - name: Start PO Token Provider (bgutil)
+        run: |
+          docker run -d --name bgutil-provider --init \
+            -p 127.0.0.1:4416:4416 \
+            brainicism/bgutil-ytdlp-pot-provider
+
+      # ④ Cloudflare WARPをSOCKS5プロキシとして起動
+      - name: Setup Cloudflare WARP proxy
+        run: |
+          curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg \
+            | sudo gpg --yes --dearmor -o /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" \
+            | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
+          sudo apt-get update && sudo apt-get install -y cloudflare-warp
+          warp-cli --accept-tos registration new
+          warp-cli --accept-tos mode proxy
+          warp-cli --accept-tos proxy port 40000
+          warp-cli --accept-tos connect
+          sleep 5
+
+      # ⑤ ダウンロード（bestquality・サイズ制限なし・リトライ付き）
+      - name: Download video (best quality, remux to mp4)
+        uses: nick-fields/retry@v3
+        with:
+          timeout_minutes: 45
+          max_attempts: 3
+          retry_wait_seconds: 30
+          command: |
+            yt-dlp \
+              --impersonate chrome \
+              --extractor-args "youtube:player_client=default,-tv,-web_embedded" \
+              --remote-components ejs:github \
+              --proxy "socks5://127.0.0.1:40000" \
+              --sleep-interval 5 \
+              -f "bestvideo+bestaudio/best" \
+              --merge-output-format mp4 \
+              --remux-video mp4 \
+              -o "%(title)s.%(ext)s" \
+              "${{ github.event.inputs.video_url }}"
+
+      # ⑥ 1.9GiB以上の動画を時間ベースでMKV分割（再エンコードなし）
+      - name: Split oversized videos into MKV segments (time-based)
+        id: split
+        run: |
+          shopt -s nullglob
+          LIMIT=$((1900 * 1024 * 1024))      # 約1.9GiB（分割要否のしきい値）
+          TARGET=$((1700 * 1024 * 1024))     # 1セグメントの目標サイズ（1.7GiB、安全マージン）
+          SPLIT_ANY=false
+
+          for INPUT in *.mp4 *.webm *.mkv; do
+            [ -f "$INPUT" ] || continue
+            SIZE=$(stat -c%s "$INPUT")
+            echo "Checking: $INPUT ($SIZE bytes)"
+
+            if [ "$SIZE" -lt "$LIMIT" ]; then
+              echo "$INPUT is under 1.9GiB; keeping as-is."
+              continue
+            fi
+
+            # 動画の長さ（秒）を取得
+            DURATION=$(ffprobe -v error \
+              -show_entries format=duration \
+              -of default=noprint_wrappers=1:nokey=1 "$INPUT")
+
+            # 目標サイズに収まるセグメント秒数を計算（最低10秒）
+            SEG_TIME=$(awk -v d="$DURATION" -v s="$SIZE" -v t="$TARGET" \
+              'BEGIN { st = d * (t / s); if (st < 10) st = 10; printf "%.2f", st }')
+
+            echo "Splitting $INPUT (duration=${DURATION}s) into MKV segments of ~${SEG_TIME}s each..."
+
+            ffmpeg -hide_banner -loglevel info \
+              -i "$INPUT" \
+              -c copy \
+              -f segment \
+              -segment_format matroska \
+              -segment_time "$SEG_TIME" \
+              -reset_timestamps 1 \
+              "${INPUT%.*}_part_%03d.mkv"
+
+            rm -f "$INPUT"
+            SPLIT_ANY=true
+          done
+
+          echo "SPLIT=$SPLIT_ANY" >> $GITHUB_OUTPUT
+          ls -lh
+
+      # ⑦ GitHub Releaseへアップロード
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: download-${{ github.run_id }}
+          name: "YouTube Download ${{ github.run_id }}"
+          body: |
+            Source: ${{ github.event.inputs.video_url }}
+            Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            Split into MKV segments: ${{ steps.split.outputs.SPLIT }}
+          files: |
+            *.mkv
+            *.mp4
+            *.webm
+          fail_on_unmatched_files: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
