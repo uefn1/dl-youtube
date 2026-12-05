@@ -150,7 +150,7 @@ func main() {
 
 	workers := 10
 	if raw := os.Getenv("DOWNLOAD_WORKERS"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 50 {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 20 {
 			workers = n
 		}
 	}
