@@ -66,6 +66,15 @@ jobs:
           warp-cli --accept-tos connect
           sleep 5
 
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: download-${{ github.run_id }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            --title "YouTube Download ${{ github.run_id }}" \
+            --notes "Source: ${{ inputs.video_url }}\nDownload mode: ${{ inputs.download_mode }}\nWorkflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
       - name: Download video or playlist
         uses: nick-fields/retry@v3
         with:
@@ -107,50 +116,6 @@ jobs:
               "${EXTRA_ARGS[@]}" \
               -o "%(playlist_autonumber&{} - |)s%(title)s.%(ext)s" \
               "${{ inputs.video_url }}"
-      - name: Split oversized video files into MKV segments
-        id: split
-        if: inputs.download_mode != 'audio_only'
-        run: |
-          shopt -s nullglob
-          LIMIT=$((1900 * 1024 * 1024))
-          TARGET=$((1700 * 1024 * 1024))
-          SPLIT_ANY=false
-
-          for INPUT in *.mp4 *.webm *.mkv; do
-            [ -f "$INPUT" ] || continue
-            SIZE=$(stat -c%s "$INPUT")
-            echo "Checking: $INPUT ($SIZE bytes)"
-
-            if [ "$SIZE" -lt "$LIMIT" ]; then
-              echo "$INPUT is under 1.9GiB; keeping as-is."
-              continue
-            fi
-
-            DURATION=$(ffprobe -v error \
-              -show_entries format=duration \
-              -of default=noprint_wrappers=1:nokey=1 "$INPUT")
-
-            SEG_TIME=$(awk -v d="$DURATION" -v s="$SIZE" -v t="$TARGET" \
-              'BEGIN { st = d * (t / s); if (st < 10) st = 10; printf "%.2f", st }')
-
-            echo "Splitting $INPUT into MKV segments of ~${SEG_TIME}s..."
-
-            ffmpeg -hide_banner -loglevel info \
-              -i "$INPUT" \
-              -c copy \
-              -f segment \
-              -segment_format matroska \
-              -segment_time "$SEG_TIME" \
-              -reset_timestamps 1 \
-              "${INPUT%.*}_part_%03d.mkv"
-
-            rm -f "$INPUT"
-            SPLIT_ANY=true
-          done
-
-          echo "SPLIT=$SPLIT_ANY" >> "$GITHUB_OUTPUT"
-          ls -lh
-
       - name: Generate SHA-256 checksums
         shell: bash
         run: |
@@ -164,27 +129,9 @@ jobs:
           echo "Generated SHA-256 checksums:"
           cat SHA256SUMS.txt
 
-      - name: Upload to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: download-${{ github.run_id }}
-          name: "YouTube Download ${{ github.run_id }}"
-          body: |
-            Source: ${{ inputs.video_url }}
-            Download mode: ${{ inputs.download_mode }}
-            Playlist order: oldest upload date first
-            Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-            Split into MKV segments: ${{ steps.split.outputs.SPLIT }}
-          files: |
-            *.mkv
-            *.mp4
-            *.webm
-            *.m4a
-            *.mp3
-            *.opus
-            *.flac
-            *.wav
-            SHA256SUMS.txt
-          fail_on_unmatched_files: false
+      - name: Upload SHA-256 checksums
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: download-${{ github.run_id }}
+        run: |
+          gh release upload "$RELEASE_TAG" SHA256SUMS.txt --clobber
