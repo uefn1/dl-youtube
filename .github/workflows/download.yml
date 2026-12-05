@@ -75,51 +75,18 @@ jobs:
             --title "YouTube Download ${{ github.run_id }}" \
             --notes "Source: ${{ inputs.video_url }}\nDownload mode: ${{ inputs.download_mode }}\nWorkflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
 
-      - name: Download video or playlist
-        uses: nick-fields/retry@v3
+      - name: Set up Go
+        uses: actions/setup-go@v6
         with:
-          timeout_minutes: 45
-          max_attempts: 3
-          retry_wait_seconds: 30
-          command: |
-            MODE="${{ inputs.download_mode }}"
-            FORMAT="bestvideo+bestaudio/best"
-            EXTRA_ARGS=()
+          go-version: '1.24'
 
-            case "$MODE" in
-              video_audio)
-                FORMAT="bestvideo+bestaudio/best"
-                EXTRA_ARGS+=(--merge-output-format mp4 --remux-video mp4)
-                ;;
-              video_only)
-                FORMAT="bestvideo"
-                ;;
-              audio_only)
-                FORMAT="bestaudio"
-                EXTRA_ARGS+=(--extract-audio --audio-format best)
-                ;;
-              *)
-                echo "Unsupported download mode: $MODE"
-                exit 1
-                ;;
-            esac
-
-            yt-dlp \
-              --impersonate chrome \
-              --extractor-args "youtube:player_client=default,-tv,-web_embedded" \
-              --remote-components ejs:github \
-              --exec "after_move:bash .github/scripts/upload_download.sh %(filepath)q"  \
-              --proxy "socks5://127.0.0.1:40000" \
-              --yes-playlist \
-              --ignore-errors \
-              --playlist-reverse \
-              --format "$FORMAT" \
-              "${EXTRA_ARGS[@]}" \
-              -o "%(playlist_autonumber&{} - |)s%(title)s.%(ext)s" \
-              "${{ inputs.video_url }}"
+      - name: Download playlist with Go workers
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: download-${{ github.run_id }}
+          DOWNLOAD_WORKERS: '10'
+        run: |
+          go run ./downloader/main.go "${{ inputs.video_url }}" "${{ inputs.download_mode }}"
 
       - name: Generate SHA-256 checksums
         shell: bash
