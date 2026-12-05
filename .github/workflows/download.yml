@@ -82,6 +82,18 @@ jobs:
             MODE="${{ inputs.download_mode }}"
             FORMAT="bestvideo+bestaudio/best"
             EXTRA_ARGS=()
+            COOKIE_ARGS=()
+
+            if [ -n "${YOUTUBE_COOKIES:-}" ]; then
+              COOKIE_FILE="$RUNNER_TEMP/youtube-cookies.txt"
+              umask 077
+              printf '%s' "$YOUTUBE_COOKIES" > "$COOKIE_FILE"
+              COOKIE_ARGS+=(--cookies "$COOKIE_FILE")
+              trap 'rm -f "$COOKIE_FILE"' EXIT
+              echo "YouTube cookies are configured."
+            else
+              echo "YOUTUBE_COOKIES secret is not configured; continuing without cookies."
+            fi
 
             case "$MODE" in
               video_audio)
@@ -102,6 +114,7 @@ jobs:
             esac
 
             yt-dlp \
+              "${COOKIE_ARGS[@]}" \\
               --impersonate chrome \
               --extractor-args "youtube:player_client=default,-tv,-web_embedded" \
               --remote-components ejs:github \
@@ -113,6 +126,8 @@ jobs:
               "${EXTRA_ARGS[@]}" \
               -o "%(playlist_autonumber&{} - |)s%(title)s.%(ext)s" \
               "${{ inputs.video_url }}"
+        env:
+          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
 
       - name: Split oversized video files into MKV segments
         id: split
