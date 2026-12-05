@@ -107,6 +107,7 @@ jobs:
               --remote-components ejs:github \
               --proxy "socks5://127.0.0.1:40000" \
               --yes-playlist \
+              --ignore-errors \
               --playlist-reverse \
               --format "$FORMAT" \
               "${EXTRA_ARGS[@]}" \
