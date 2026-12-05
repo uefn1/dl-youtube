@@ -53,12 +53,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install --upgrade yt-dlp curl-cffi yt-dlp-ejs
 
-      - name: Start PO Token Provider (bgutil)
-        run: |
-          docker run -d --name bgutil-provider --init \
-            -p 127.0.0.1:4416:4416 \
-            brainicism/bgutil-ytdlp-pot-provider
-
       - name: Setup Cloudflare WARP proxy
         run: |
           curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg \
