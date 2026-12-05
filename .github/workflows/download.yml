@@ -106,7 +106,6 @@ jobs:
               --extractor-args "youtube:player_client=default,-tv,-web_embedded" \
               --remote-components ejs:github \
               --proxy "socks5://127.0.0.1:40000" \
-              --sleep-interval 5 \
               --yes-playlist \
               --playlist-reverse \
               --format "$FORMAT" \
